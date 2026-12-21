@@ -6,7 +6,7 @@ Gem::Specification.new do |spec|
   spec.name = "quick_racer"
   spec.version = QuickRacer::VERSION
   spec.summary =
-    "Run untrusted JavaScript in QuickJS-NG compiled to WebAssembly, with a MiniRacer-style API"
+    "Execute untrusted JavaScript code from Ruby applications. Runs QuickJS inside Wasmtime via wasmtime-rb."
   spec.authors = ["Discourse Team"]
   spec.license = "MIT"
   spec.homepage = "https://github.com/discourse/quick_racer"
