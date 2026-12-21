@@ -1,0 +1,21 @@
+#!/bin/bash
+# Builds lib/quick_racer/guest.wasm inside Docker; cargo caches live in named volumes.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+platform=(${PLATFORM:+--platform "$PLATFORM"})
+image=quick-racer-component-builder
+docker build --quiet "${platform[@]}" -t "$image" "$root/guest" >/dev/null
+docker run --rm ${CPUS:+--cpus="$CPUS"} "${platform[@]}" \
+  -e LOCKED \
+  -v quick-racer-cargo-registry:/usr/local/cargo/registry \
+  -v quick-racer-component-target:/target \
+  -v "$root/guest:/src" \
+  -v "$root/lib/quick_racer:/out" \
+  "$image" bash -c '
+    set -euo pipefail
+    cargo build --release ${LOCKED:---locked}
+    wasm-tools component new /target/wasm32-wasip1/release/quick_racer_guest.wasm -o /target/guest.wasm
+    install -m 644 /target/guest.wasm /out/guest.wasm
+  '
+sha256sum "$root/lib/quick_racer/guest.wasm"
+wc -c < "$root/lib/quick_racer/guest.wasm"

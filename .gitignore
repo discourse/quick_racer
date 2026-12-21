@@ -1,0 +1,5 @@
+/pkg/
+*.cwasm
+/lib/quick_racer/guest.wasm
+/.yardoc/
+/doc/

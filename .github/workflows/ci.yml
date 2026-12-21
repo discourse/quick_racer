@@ -1,0 +1,158 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+
+      - name: Lint
+        run: bundle exec rake lint
+
+      - name: Check API.md
+        run: bundle exec rake docs:check
+
+  test:
+    name: Ruby ${{ matrix.ruby }} on ${{ matrix.os }}
+    needs: guest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        ruby: ["3.3", "3.4", "4.0"]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest
+          path: lib/quick_racer
+
+      # Keeps rake from treating the downloaded guest as older than guest/.
+      - run: touch lib/quick_racer/guest.wasm
+
+      - name: Setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          bundler-cache: true
+
+      - name: Tests
+        run: bundle exec rake test
+
+  guest:
+    name: build guest wasm
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the guest
+        run: bin/build-guest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest
+          path: lib/quick_racer/guest.wasm
+          if-no-files-found: error
+
+  version:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      unreleased: ${{ steps.version.outputs.unreleased }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check for a tag of the version
+        id: version
+        run: |
+          version=$(ruby -r ./lib/quick_racer/version -e 'print QuickRacer::VERSION')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already tagged"
+            echo "unreleased=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "unreleased=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    name: publish to RubyGems
+    needs: [lint, test, version]
+    if: needs.version.outputs.unreleased == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+
+    permissions:
+      contents: write
+      id-token: write
+
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest
+          path: lib/quick_racer
+
+      - run: touch lib/quick_racer/guest.wasm
+
+      - name: Setup ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+
+      - name: Check CHANGELOG.md
+        run: |
+          heading=$(grep -m1 '^## ' CHANGELOG.md)
+          echo "$heading"
+          [[ "$heading" == "## $VERSION "* ]] || { echo "::error::The top heading of CHANGELOG.md is not $VERSION"; exit 1; }
+
+      - name: Check the gem
+        run: |
+          bundle exec rake build
+          gem="pkg/quick_racer-$VERSION.gem"
+          tar -xOf "$gem" data.tar.gz | tar -tvz
+          gem spec "$gem" files | grep -qx -- "- lib/quick_racer/guest.wasm" || { echo "::error::$gem has no guest.wasm"; exit 1; }
+          size=$(tar -xOf "$gem" data.tar.gz | tar -xzO lib/quick_racer/guest.wasm | wc -c)
+          echo "guest.wasm is $size bytes"
+          (( size > 500000 && size < 20000000 )) || { echo "::error::guest.wasm size $size is implausible"; exit 1; }
+
+      - uses: rubygems/release-gem@v1
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}

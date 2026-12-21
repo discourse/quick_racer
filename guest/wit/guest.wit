@@ -1,0 +1,59 @@
+package discourse:quick-racer@3.0.0;
+
+/// Bump the package version when this file changes, so the host refuses a guest built from another one.
+interface host {
+  variant host-failure {
+    error(string),
+    terminate,
+  }
+
+  /// Arguments are a JSON array and a reply is one JSON value.
+  host-call: func(id: u32, args: string) -> result<string, host-failure>;
+  clock-now: func(realtime: bool) -> u64;
+  random-u64: func() -> u64;
+  /// The guest calls this right before it traps because an allocation failed.
+  out-of-memory: func();
+}
+
+interface api {
+  record js-error {
+    message: string,
+    stack: option<string>,
+    /// The host's number for the host error the script threw, or 0.
+    host-error: u32,
+  }
+
+  variant failure {
+    runtime(js-error),
+    parse(js-error),
+    terminated,
+  }
+
+  record memory-stats {
+    malloc-size: s64,
+    memory-used-size: s64,
+    malloc-count: s64,
+    memory-used-count: s64,
+    atom-count: s64,
+    str-count: s64,
+    str-size: s64,
+    obj-count: s64,
+    binary-object-count: s64,
+    binary-object-size: s64,
+    total: s64,
+  }
+
+  init: func();
+  /// An empty result means undefined.
+  eval: func(source: string, filename: string) -> result<string, failure>;
+  /// Compiles an ES module that `import` can load by this name.
+  add-module: func(name: string, source: string) -> result<_, failure>;
+  call: func(name: string, args: string) -> result<string, failure>;
+  attach: func(name: string, id: u32) -> result<_, failure>;
+  heap-stats: func() -> memory-stats;
+}
+
+world guest {
+  import host;
+  export api;
+}

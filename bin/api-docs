@@ -1,0 +1,135 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require "yard"
+
+module ApiDocs
+  ROOT = File.expand_path("..", __dir__)
+  OUTPUT = File.join(ROOT, "API.md")
+  HEADER =
+    "<!-- Generated from the YARD comments in lib/ by `rake docs`. Edit those, not this file. -->"
+
+  module_function
+
+  def render
+    YARD::Registry.clear
+    YARD::Logger.instance.level = YARD::Logger::WARN
+    YARD.parse(Dir[File.join(ROOT, "lib/**/*.rb")].sort)
+
+    root = YARD::Registry.at("QuickRacer")
+    errors = descendants(YARD::Registry.at("QuickRacer::Error"), public_classes(root))
+    out = ["# API", "", HEADER, ""]
+    out.concat(namespace_section(YARD::Registry.at("QuickRacer::Context"), 2))
+    out.concat(namespace_section(root, 2))
+    out << "## Errors" << ""
+    errors.each do |error, depth|
+      out << "#{"  " * depth}- `#{error.path}`: #{text(error.docstring)}"
+    end
+    out << ""
+    errors.each do |error, _|
+      members = members(error, 4, included: true)
+      out.concat(["### #{error.path}", "", *members]) if members.any?
+    end
+    "#{out.join("\n").rstrip}\n"
+  end
+
+  def public_classes(namespace)
+    namespace.children.grep(YARD::CodeObjects::ClassObject).select { |klass| public_api?(klass) }
+  end
+
+  def descendants(klass, classes, depth = 0)
+    children = classes.select { |child| child.superclass == klass }
+    [[klass, depth], *children.flat_map { |child| descendants(child, classes, depth + 1) }]
+  end
+
+  def public_api?(object)
+    return false if object.tag(:api)&.text == "private"
+    !object.respond_to?(:visibility) || object.visibility == :public
+  end
+
+  def link(string)
+    string.to_s.gsub(/\{[#.]?([^}\s]+)\}/, '`\1`').strip
+  end
+
+  def text(string)
+    link(string).gsub(/\s*\n\s*/, " ")
+  end
+
+  def types(tag)
+    tag.types&.any? ? "`#{tag.types.join(", ")}`" : ""
+  end
+
+  def namespace_section(object, level)
+    out = ["#{"#" * level} #{object.path}", ""]
+    summary, details = link(object.docstring).split("\n\n", 2)
+    out << summary << "" if summary
+    out.concat(examples(object))
+    out << details << "" if details
+    out.concat(members(object, level + 1))
+  end
+
+  def members(object, level, included: false)
+    out = []
+    constants = object.constants(included: false).select { |constant| public_api?(constant) }
+    if constants.any?
+      out << "#{"#" * level} Constants" << ""
+      constants.each { |constant| out << "- `#{constant.name}`: #{text(constant.docstring)}" }
+      out << ""
+    end
+    methods = object.meths(inherited: false, included:).select { |method| public_api?(method) }
+    constructor, others = methods.partition(&:constructor?)
+    class_methods, instance_methods = others.partition { |method| method.scope == :class }
+    attributes, instance_methods = instance_methods.partition(&:is_attribute?)
+    (constructor + class_methods + instance_methods + attributes).each do |method|
+      out.concat(method_section(method, object, level))
+    end
+    out
+  end
+
+  def method_section(method, owner, level)
+    out = ["#{"#" * level} #{signature(method, owner)}", ""]
+    out << link(method.docstring) << "" unless method.docstring.empty?
+    out.concat(list("Parameters", method.tags(:param)) { |tag| "`#{tag.name}` #{types(tag)}" })
+    method.tags(:yield).each { |tag| out << "Yields: #{text(tag.text)}" << "" }
+    method
+      .tags(:return)
+      .each do |tag|
+        out << ["Returns #{types(tag)}", text(tag.text)].reject(&:empty?).join(": ") << ""
+      end
+    out.concat(list("Raises", method.tags(:raise)) { |tag| types(tag) })
+    out.concat(examples(method))
+  end
+
+  def list(title, tags)
+    return [] if tags.empty?
+    ["#{title}:", "", *tags.map { |tag| "- #{yield(tag)}: #{text(tag.text)}" }, ""]
+  end
+
+  def signature(method, owner)
+    params =
+      method.parameters.map do |name, default|
+        next name unless default
+        name.end_with?(":") ? "#{name} #{default}" : "#{name} = #{default}"
+      end
+    args = params.empty? ? "" : "(#{params.join(", ")})"
+    return "#{owner.name}.new#{args}" if method.constructor?
+    "#{owner.name}#{method.scope == :class ? "." : "#"}#{method.name}#{args}"
+  end
+
+  def examples(object)
+    object
+      .tags(:example)
+      .flat_map do |tag|
+        title = tag.name.to_s.empty? ? [] : ["#{tag.name}:", ""]
+        [*title, "```ruby", tag.text, "```", ""]
+      end
+  end
+end
+
+markdown = ApiDocs.render
+if ARGV.include?("--check")
+  exit if File.exist?(ApiDocs::OUTPUT) && File.read(ApiDocs::OUTPUT) == markdown
+  warn "API.md is out of date. Run `bundle exec rake docs`."
+  exit 1
+end
+File.write(ApiDocs::OUTPUT, markdown)
