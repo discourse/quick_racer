@@ -19,7 +19,14 @@ Gem::Specification.new do |spec|
   spec.required_ruby_version = ">= 3.3"
   spec.require_paths = ["lib"]
   spec.files =
-    Dir["lib/**/*.rb", "lib/quick_racer/guest.wasm", "README.md", "CHANGELOG.md", "LICENSE.txt"]
+    Dir[
+      "lib/**/*.rb",
+      "lib/quick_racer/guest.wasm",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE.txt",
+      "THIRD-PARTY-NOTICES.txt"
+    ]
   spec.add_dependency "json", ">= 2.10"
   spec.add_dependency "wasmtime", "~> 50.0"
 end

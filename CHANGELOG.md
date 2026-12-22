@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Match the gem summary to the README
+- Move the third-party notices to `THIRD-PARTY-NOTICES.txt`, so license checkers recognise the gem as MIT
 
 ## 0.1.0 - 2026-12-21
 
